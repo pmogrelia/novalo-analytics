@@ -4,7 +4,7 @@ This repository contains a complete analytics dashboard system built for HW5 and
 
 Repository:
 
-- `https://github.com/prashamshah115/novalo-analytics`
+- `https://github.com/pmogrelia/novalo-analytics`
 
 ## Live deployment
 
