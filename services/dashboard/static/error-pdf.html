@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Export Error | Novalo Dashboard</title>
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+  <main class="layout" style="min-height:100vh;display:grid;place-items:center;">
+    <section class="panel" style="max-width:760px;width:100%;">
+      <header class="panel-header">
+        <div>
+          <h1 style="margin:0;">PDF Export Failed</h1>
+          <p style="margin-top:8px;color:var(--muted);">
+            The report could not be exported by the server. You can retry, or use the in-browser print flow to save as PDF.
+          </p>
+        </div>
+      </header>
+      <div style="display:grid;gap:14px;">
+        <div class="summary-card">
+          <span class="summary-label">What happened</span>
+          <strong id="error-reason" style="font-size:1.05rem;">Unknown export error</strong>
+        </div>
+        <div class="summary-card" id="server-error-card" style="display:none;">
+          <span class="summary-label">Server error detail</span>
+          <strong id="server-error" style="font-size:1.05rem;">Unknown server failure</strong>
+        </div>
+        <div class="summary-card" id="client-error-card" style="display:none;">
+          <span class="summary-label">Client fallback error detail</span>
+          <strong id="client-error" style="font-size:1.05rem;">Unknown client failure</strong>
+        </div>
+        <div class="summary-card">
+          <span class="summary-label">Recommended recovery</span>
+          <strong style="font-size:1.05rem;">Return to report, click Export PDF again, and choose Save as PDF if print view opens.</strong>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn-primary" href="/reports">Back to Reports</a>
+          <a class="btn-secondary" href="/overview">Go to Overview</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var code = params.get("code");
+      var reason = params.get("reason");
+      var server = params.get("server");
+      var client = params.get("client");
+      var text = "Unknown export error";
+      if (reason) text = reason;
+      if (code) text += " (HTTP " + code + ")";
+      var node = document.getElementById("error-reason");
+      if (node) node.textContent = text;
+
+      var serverCard = document.getElementById("server-error-card");
+      var serverNode = document.getElementById("server-error");
+      if (server && serverCard && serverNode) {
+        serverNode.textContent = server;
+        serverCard.style.display = "";
+      }
+
+      var clientCard = document.getElementById("client-error-card");
+      var clientNode = document.getElementById("client-error");
+      if (client && clientCard && clientNode) {
+        clientNode.textContent = client;
+        clientCard.style.display = "";
+      }
+    })();
+  </script>
+</body>
+</html>

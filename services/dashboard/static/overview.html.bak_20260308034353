@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Novalo Analytics Overview</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  </head>
+  <body class="dashboard-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <p class="eyebrow">dashboard.pmogrelia.dev</p>
+        <h1>Novalo Analytics Overview</h1>
+        <p class="eyebrow">HW4 BUILD 2026-03-08</p>
+        <p class="topbar-subtitle">Operational pulse across events, sessions, and engagement trends.</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="viewer-email" class="viewer-email"></span>
+        <button id="refresh-button" type="button" class="ghost-button">Refresh</button>
+        <button id="logout-button" type="button" class="ghost-button">Log out</button>
+      </div>
+    </header>
+
+    <main class="dashboard-layout">
+      <section class="summary-grid" aria-label="Analytics summary">
+        <article class="summary-card">
+          <span class="summary-kicker">EVENT FLOW</span>
+          <span class="summary-label">Total Events</span>
+          <strong id="total-events">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-kicker">TRAFFIC</span>
+          <span class="summary-label">Total Sessions</span>
+          <strong id="total-sessions">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-kicker">LIVE STATE</span>
+          <span class="summary-label">Active Sessions Today</span>
+          <strong id="active-sessions-today">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-kicker">TRAFFIC TODAY</span>
+          <span class="summary-label">Page Views Today</span>
+          <strong id="page-views-today">0</strong>
+        </article>
+      </section>
+
+      <section class="chart-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Daily Active Sessions</h2>
+              <p id="dau-context">Trend from the reporting API.</p>
+            </div>
+          </div>
+          <canvas id="dau-chart" aria-label="Daily active sessions chart"></canvas>
+        </article>
+
+        <article id="funnel-panel" class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Novalo Funnel</h2>
+              <p id="funnel-context">Page views, feature usage, and completed actions.</p>
+            </div>
+          </div>
+          <canvas id="funnel-chart" aria-label="Novalo funnel chart"></canvas>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Recent Analytics Events</h2>
+            <p>Raw event rows from the analytics store.</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <caption>Latest analytics events from the datastore.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Occurred</th>
+                <th scope="col">Type</th>
+                <th scope="col">Name</th>
+                <th scope="col">Path</th>
+                <th scope="col">Session</th>
+              </tr>
+            </thead>
+            <tbody id="events-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Recent Sessions</h2>
+            <p>Session rollups with entry and exit paths.</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <caption>Recent session rollups from the datastore.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Session</th>
+                <th scope="col">Entry</th>
+                <th scope="col">Exit</th>
+                <th scope="col">Events</th>
+                <th scope="col">Idle</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <p id="status-message" class="status-message" aria-live="polite"></p>
+      <p class="status-message">Protected route: unauthenticated visitors are redirected to login.</p>
+    </main>
+
+    <script src="/overview.js?v=hw4-20260308-1"></script>
+  </body>
+</html>

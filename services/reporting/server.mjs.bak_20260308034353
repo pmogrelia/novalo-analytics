@@ -1,0 +1,194 @@
+import http from "node:http";
+import { createClient } from "@supabase/supabase-js";
+import { loadServiceEnv } from "../shared/load-env.mjs";
+
+loadServiceEnv();
+
+const PORT = Number(process.env.REPORTING_PORT || process.env.PORT || 4002);
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const ALLOWED_ORIGINS = (process.env.REPORTING_ALLOWED_ORIGINS || "https://test.pmogrelia.dev")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+const REQUIRED_TOKEN = process.env.REPORTING_API_TOKEN || process.env.ANALYTICS_INGEST_TOKEN || "";
+const DEFAULT_LIMIT = Number(process.env.REPORTING_DEFAULT_LIMIT || 100);
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+  throw new Error("Reporting service requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
+}
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+
+function setCors(req, res) {
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  } else if (ALLOWED_ORIGINS[0]) {
+    res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGINS[0]);
+  }
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Reporting-Token");
+}
+
+function json(req, res, code, body) {
+  setCors(req, res);
+  res.statusCode = code;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(body));
+}
+
+function isAuthorized(req) {
+  if (!REQUIRED_TOKEN) {
+    return true;
+  }
+  const headerToken = req.headers["x-reporting-token"];
+  return typeof headerToken === "string" && headerToken === REQUIRED_TOKEN;
+}
+
+function parseIntParam(value, fallback) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  if (Number.isNaN(parsed) || parsed < 1) {
+    return fallback;
+  }
+  return parsed;
+}
+
+async function handleEvents(req, res, url) {
+  const limit = Math.min(parseIntParam(url.searchParams.get("limit"), DEFAULT_LIMIT), 500);
+  const sessionId = url.searchParams.get("session_id");
+  const appSurface = url.searchParams.get("app_surface");
+
+  let query = supabase
+    .from("analytics_events")
+    .select("*", { count: "exact" })
+    .order("occurred_at", { ascending: false })
+    .limit(limit);
+
+  if (sessionId) {
+    query = query.eq("session_id", sessionId);
+  }
+  if (appSurface) {
+    query = query.eq("app_surface", appSurface);
+  }
+
+  const { data, error, count } = await query;
+  if (error) {
+    return json(req, res, 500, { ok: false, error: "events_query_failed" });
+  }
+  return json(req, res, 200, { ok: true, events: data || [], total_count: count ?? (data || []).length });
+}
+
+async function handleEventById(req, res, eventId) {
+  const { data, error } = await supabase
+    .from("analytics_events")
+    .select("*")
+    .eq("event_id", eventId)
+    .maybeSingle();
+
+  if (error) {
+    return json(req, res, 500, { ok: false, error: "event_lookup_failed" });
+  }
+  if (!data) {
+    return json(req, res, 404, { ok: false, error: "event_not_found" });
+  }
+  return json(req, res, 200, { ok: true, event: data });
+}
+
+async function handleSessions(req, res, url) {
+  const limit = Math.min(parseIntParam(url.searchParams.get("limit"), DEFAULT_LIMIT), 500);
+  const { data, error, count } = await supabase
+    .from("analytics_sessions")
+    .select("*", { count: "exact" })
+    .order("last_seen_at", { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    return json(req, res, 500, { ok: false, error: "sessions_query_failed" });
+  }
+  return json(req, res, 200, { ok: true, sessions: data || [], total_count: count ?? (data || []).length });
+}
+
+async function handleFunnel(req, res, url) {
+  const surface = url.searchParams.get("surface");
+  const viewName =
+    surface === "jewelry"
+      ? "analytics_jewelry_funnel"
+      : surface === "novalo"
+        ? "analytics_novalo_funnel"
+        : null;
+
+  if (!viewName) {
+    return json(req, res, 400, { ok: false, error: "invalid_surface" });
+  }
+
+  const { data, error } = await supabase.from(viewName).select("*").order("day", { ascending: false });
+  if (error) {
+    return json(req, res, 500, { ok: false, error: "funnel_query_failed" });
+  }
+  return json(req, res, 200, { ok: true, surface, rows: data || [] });
+}
+
+async function handleDailyActive(req, res) {
+  const { data, error } = await supabase
+    .from("analytics_daily_active_sessions")
+    .select("*")
+    .order("day", { ascending: false });
+
+  if (error) {
+    return json(req, res, 500, { ok: false, error: "dau_query_failed" });
+  }
+  return json(req, res, 200, { ok: true, rows: data || [] });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!req.url || !req.method) {
+      return json(req, res, 400, { ok: false, error: "bad_request" });
+    }
+    const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    if (req.method === "OPTIONS") {
+      setCors(req, res);
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (req.method !== "GET") {
+      return json(req, res, 405, { ok: false, error: "method_not_allowed" });
+    }
+    if (!isAuthorized(req)) {
+      return json(req, res, 401, { ok: false, error: "unauthorized" });
+    }
+
+    if (url.pathname === "/health") {
+      return json(req, res, 200, { ok: true, service: "reporting" });
+    }
+    if (url.pathname === "/api/events") {
+      return handleEvents(req, res, url);
+    }
+    if (url.pathname.startsWith("/api/events/")) {
+      const eventId = url.pathname.split("/").pop() || "";
+      return handleEventById(req, res, eventId);
+    }
+    if (url.pathname === "/api/sessions") {
+      return handleSessions(req, res, url);
+    }
+    if (url.pathname === "/api/funnel") {
+      return handleFunnel(req, res, url);
+    }
+    if (url.pathname === "/api/dau") {
+      return handleDailyActive(req, res);
+    }
+
+    return json(req, res, 404, { ok: false, error: "not_found" });
+  } catch {
+    return json(req, res, 500, { ok: false, error: "internal_error" });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`[reporting] listening on :${PORT}`);
+});

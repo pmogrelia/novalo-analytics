@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Analytics Reports</title>
+    <link rel="stylesheet" href="/dashboard.css?v=hw4-20260307-exportbtn1" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  </head>
+  <body class="dashboard-shell">
+    <noscript>
+      <section class="panel noscript-warning" role="alert" aria-live="assertive">
+        <p>This dashboard requires JavaScript for report rendering and saved report access. Enable JavaScript and reload.</p>
+      </section>
+    </noscript>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">dashboard.pmogrelia.dev</p>
+        <h1 id="page-title">Analytics Reports</h1>
+      </div>
+      <div class="topbar-actions">
+        <span id="viewer-email" class="viewer-email"></span>
+        <span id="viewer-role" class="role-badge"></span>
+      </div>
+    </header>
+
+    <nav class="dashboard-nav">
+      <a href="/overview" class="nav-link" data-min-role="analyst">Overview</a>
+      <a href="/reports/traffic" class="nav-link" data-min-role="analyst" data-cat="traffic" data-section="traffic">Traffic</a>
+      <a href="/reports/behavior" class="nav-link" data-min-role="analyst" data-cat="behavior" data-section="behavior">Behavior</a>
+      <a href="/reports/performance" class="nav-link" data-min-role="analyst" data-cat="performance" data-section="performance">Performance</a>
+      <a href="/reports" class="nav-link" data-cat="saved">Saved Reports</a>
+      <a href="/admin" class="nav-link" data-min-role="super_admin">Admin</a>
+      <div class="nav-spacer"></div>
+      <button id="logout-button" type="button" class="ghost-button">Log out</button>
+    </nav>
+
+    <!-- Date range filter -->
+    <div class="filter-bar" id="filter-bar" style="display:none">
+      <span class="filter-label">Range:</span>
+      <select id="range-select">
+        <option value="7d">Last 7 days</option>
+        <option value="30d" selected>Last 30 days</option>
+        <option value="90d">Last 90 days</option>
+        <option value="custom">Custom range</option>
+      </select>
+      <span class="filter-label" id="from-label" style="display:none">From:</span>
+      <input type="date" id="from-date" style="display:none" />
+      <span class="filter-label" id="to-label" style="display:none">To:</span>
+      <input type="date" id="to-date" style="display:none" />
+      <button id="apply-filter" type="button" class="ghost-button">Apply</button>
+      <button id="export-pdf" type="button" class="ghost-button" data-min-role="analyst">Export PDF</button>
+    </div>
+
+    <main class="dashboard-layout">
+      <div id="report-breadcrumb" class="breadcrumb"></div>
+      <div id="export-banner" class="export-banner" aria-live="polite">
+        <span id="export-banner-icon"></span>
+        <span id="export-banner-text"></span>
+        <button id="export-banner-close" type="button" class="close-btn" style="display:none;">x</button>
+      </div>
+      <!-- Category report view -->
+      <div id="report-view" style="display:none">
+        <section class="summary-grid" id="report-metrics"></section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div><h2 id="chart-title">Chart</h2><p id="chart-subtitle"></p></div>
+          </div>
+          <canvas id="report-chart" aria-label="Report chart"></canvas>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div><h2 id="table-title">Data Table</h2></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead id="report-thead"></thead>
+              <tbody id="report-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Web Vitals (performance only) -->
+        <section class="panel" id="vitals-section" style="display:none">
+          <div class="panel-header"><div><h2>Core Web Vitals</h2></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Metric</th><th>P50</th><th>P75</th><th>Samples</th><th>Good</th><th>Needs Improvement</th><th>Poor</th></tr></thead>
+              <tbody id="vitals-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Errors (performance only) -->
+        <section class="panel" id="errors-section" style="display:none">
+          <div class="panel-header"><div><h2>Top Errors</h2></div></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Error Message</th><th>Count</th></tr></thead>
+              <tbody id="errors-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Analyst commentary -->
+        <section class="panel" id="commentary-section">
+          <div class="panel-header">
+            <div><h2>Analyst Commentary</h2><p>Interpret the data and provide actionable insights.</p></div>
+          </div>
+          <div id="commentary-display"></div>
+          <div id="commentary-editor" style="display:none">
+            <textarea id="commentary-text" rows="5" placeholder="Write your analysis of this data..."></textarea>
+            <div style="margin-top:10px;display:flex;gap:8px">
+              <button id="save-commentary" type="button" class="ghost-button">Save Commentary</button>
+              <input type="text" id="report-title-input" placeholder="Report title..." style="flex:1" />
+              <button id="save-report" type="button" class="ghost-button">Save Report</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Saved reports list -->
+      <div id="saved-view" style="display:none">
+        <section class="panel">
+          <div class="panel-header">
+            <div><h2>Saved Reports</h2><p>Reports saved by analysts with commentary.</p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Title</th><th>Category</th><th>Commentary</th><th>Created</th><th>Actions</th></tr></thead>
+              <tbody id="saved-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <p id="status-message" class="status-message" aria-live="polite"></p>
+    </main>
+
+    <script src="/reports.js?v=hw4-20260307-pdf9"></script>
+  </body>
+</html>

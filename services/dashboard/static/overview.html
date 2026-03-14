@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Novalo Analytics Overview</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  </head>
+  <body class="dashboard-shell">
+    <noscript>
+      <section class="panel noscript-warning" role="alert" aria-live="assertive">
+        <p>This dashboard requires JavaScript for authentication, charts, and data loading. Enable JavaScript and reload.</p>
+      </section>
+    </noscript>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">dashboard.pmogrelia.dev</p>
+        <h1>Analytics Overview</h1>
+      </div>
+      <div class="topbar-actions">
+        <span id="viewer-email" class="viewer-email"></span>
+        <span id="viewer-role" class="role-badge"></span>
+      </div>
+    </header>
+
+    <nav class="dashboard-nav">
+      <a href="/overview" class="nav-link active">Overview</a>
+      <a href="/reports/traffic" class="nav-link" data-min-role="analyst" data-section="traffic">Traffic</a>
+      <a href="/reports/behavior" class="nav-link" data-min-role="analyst" data-section="behavior">Behavior</a>
+      <a href="/reports/performance" class="nav-link" data-min-role="analyst" data-section="performance">Performance</a>
+      <a href="/reports" class="nav-link">Saved Reports</a>
+      <a href="/admin" class="nav-link" data-min-role="super_admin">Admin</a>
+      <div class="nav-spacer"></div>
+      <button id="refresh-button" type="button" class="ghost-button">Refresh</button>
+      <button id="logout-button" type="button" class="ghost-button">Log out</button>
+    </nav>
+
+    <main class="dashboard-layout">
+      <div class="breadcrumb">
+        <span>Overview</span>
+        <span class="crumb-sep">&gt;</span>
+        <span class="crumb-current">Analytics Snapshot</span>
+      </div>
+
+      <section class="summary-grid" aria-label="Analytics summary">
+        <article class="summary-card">
+          <span class="summary-label">Events Loaded</span>
+          <strong id="total-events">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-label">Sessions Loaded</span>
+          <strong id="total-sessions">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-label">Active Sessions Today</span>
+          <strong id="active-sessions-today">0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-label">Actions Completed Today</span>
+          <strong id="actions-completed-today">0</strong>
+        </article>
+      </section>
+
+      <section class="chart-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Daily Active Sessions</h2>
+              <p>Trend line from the reporting API.</p>
+            </div>
+          </div>
+          <canvas id="dau-chart" aria-label="Daily active sessions chart"></canvas>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Novalo Funnel</h2>
+              <p>Page views, feature usage, and completed actions.</p>
+            </div>
+          </div>
+          <canvas id="funnel-chart" aria-label="Novalo funnel chart"></canvas>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Recent Analytics Events</h2>
+            <p>Raw event rows from the analytics store.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Occurred</th><th>Type</th><th>Name</th><th>Path</th><th>Session</th></tr>
+            </thead>
+            <tbody id="events-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Recent Sessions</h2>
+            <p>Session rollups with entry and exit paths.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Session</th><th>Entry</th><th>Exit</th><th>Events</th><th>Idle</th></tr>
+            </thead>
+            <tbody id="sessions-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <p id="status-message" class="status-message" aria-live="polite"></p>
+    </main>
+
+    <script src="/overview.js"></script>
+  </body>
+</html>

@@ -1,0 +1,487 @@
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadServiceEnv } from "../shared/load-env.mjs";
+
+loadServiceEnv();
+
+const PORT = Number(process.env.DASHBOARD_PORT || process.env.PORT || 4003);
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const REPORTING_ORIGIN = process.env.REPORTING_ORIGIN || "https://reporting.pmogrelia.dev";
+const REPORTING_API_TOKEN = process.env.REPORTING_API_TOKEN || process.env.ANALYTICS_INGEST_TOKEN || "";
+const COOKIE_ACCESS = "dashboard_access_token";
+const COOKIE_REFRESH = "dashboard_refresh_token";
+const COOKIE_SECURE = (process.env.DASHBOARD_COOKIE_SECURE || "true") !== "false";
+const HTML_CACHE = "no-store, max-age=0";
+const STATIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "static");
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  throw new Error("Dashboard service requires NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY");
+}
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || "";
+  const pairs = raw.split(/;\s*/).filter(Boolean);
+  const out = {};
+  for (const pair of pairs) {
+    const idx = pair.indexOf("=");
+    if (idx === -1) continue;
+    const name = pair.slice(0, idx).trim();
+    const value = pair.slice(idx + 1).trim();
+    out[name] = decodeURIComponent(value);
+  }
+  return out;
+}
+
+function cookieHeader(name, value, options = {}) {
+  const parts = [`${name}=${encodeURIComponent(value)}`];
+  parts.push(`Path=${options.path || "/"}`);
+  if (typeof options.maxAge === "number") parts.push(`Max-Age=${options.maxAge}`);
+  if (options.httpOnly !== false) parts.push("HttpOnly");
+  parts.push(`SameSite=${options.sameSite || "Lax"}`);
+  if (options.secure !== false) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function clearCookieHeader(name) {
+  return cookieHeader(name, "", { maxAge: 0 });
+}
+
+function sendJson(res, statusCode, body, extraHeaders = {}) {
+  res.statusCode = statusCode;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", HTML_CACHE);
+  for (const [key, value] of Object.entries(extraHeaders)) {
+    res.setHeader(key, value);
+  }
+  res.end(JSON.stringify(body));
+}
+
+function redirect(res, location) {
+  res.statusCode = 302;
+  res.setHeader("Location", location);
+  res.setHeader("Cache-Control", HTML_CACHE);
+  res.end();
+}
+
+async function readJsonBody(req, maxBytes = 16384) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > maxBytes) {
+      throw new Error("payload_too_large");
+    }
+    chunks.push(buffer);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : {};
+}
+
+async function supabaseRequest(pathname, init = {}) {
+  return fetch(`${SUPABASE_URL}${pathname}`, {
+    ...init,
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      ...(init.headers || {}),
+    },
+  });
+}
+
+async function signInWithPassword(email, password) {
+  const response = await supabaseRequest("/auth/v1/token?grant_type=password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, payload };
+}
+
+async function signUpWithPassword(email, password) {
+  const response = await supabaseRequest("/auth/v1/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, payload };
+}
+
+async function fetchUser(accessToken) {
+  const response = await supabaseRequest("/auth/v1/user", {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, payload };
+}
+
+async function refreshSession(refreshToken) {
+  const response = await supabaseRequest("/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, payload };
+}
+
+function setSessionCookies(res, session) {
+  const accessTtl = Number(session.expires_in || 3600);
+  const cookies = [
+    cookieHeader(COOKIE_ACCESS, session.access_token, { maxAge: accessTtl, secure: COOKIE_SECURE }),
+    cookieHeader(COOKIE_REFRESH, session.refresh_token, {
+      maxAge: 60 * 60 * 24 * 30,
+      secure: COOKIE_SECURE,
+    }),
+  ];
+  res.setHeader("Set-Cookie", cookies);
+}
+
+function clearSessionCookies(res) {
+  res.setHeader("Set-Cookie", [clearCookieHeader(COOKIE_ACCESS), clearCookieHeader(COOKIE_REFRESH)]);
+}
+
+async function getAuth(req, res) {
+  const cookies = parseCookies(req);
+  const accessToken = cookies[COOKIE_ACCESS];
+  const refreshToken = cookies[COOKIE_REFRESH];
+
+  if (!accessToken && !refreshToken) {
+    return null;
+  }
+
+  if (accessToken) {
+    const userResult = await fetchUser(accessToken);
+    if (userResult.ok) {
+      return { user: userResult.payload, accessToken, refreshToken };
+    }
+  }
+
+  if (!refreshToken) {
+    clearSessionCookies(res);
+    return null;
+  }
+
+  const refreshResult = await refreshSession(refreshToken);
+  if (!refreshResult.ok || !refreshResult.payload?.access_token) {
+    clearSessionCookies(res);
+    return null;
+  }
+
+  setSessionCookies(res, refreshResult.payload);
+
+  const userResult = await fetchUser(refreshResult.payload.access_token);
+  if (!userResult.ok) {
+    clearSessionCookies(res);
+    return null;
+  }
+
+  return {
+    user: userResult.payload,
+    accessToken: refreshResult.payload.access_token,
+    refreshToken: refreshResult.payload.refresh_token,
+  };
+}
+
+async function requireAuth(req, res) {
+  const auth = await getAuth(req, res);
+  if (!auth) {
+    sendJson(res, 401, { ok: false, error: "unauthorized" });
+    return null;
+  }
+  return auth;
+}
+
+function inferMime(filePath) {
+  if (filePath.endsWith(".css")) return "text/css; charset=utf-8";
+  if (filePath.endsWith(".js")) return "application/javascript; charset=utf-8";
+  if (filePath.endsWith(".html")) return "text/html; charset=utf-8";
+  if (filePath.endsWith(".json")) return "application/json; charset=utf-8";
+  return "text/plain; charset=utf-8";
+}
+
+async function sendFile(res, relativePath) {
+  const fullPath = path.join(STATIC_DIR, relativePath);
+  const source = await readFile(fullPath, "utf8");
+  res.statusCode = 200;
+  res.setHeader("Content-Type", inferMime(fullPath));
+  res.setHeader("Cache-Control", HTML_CACHE);
+  res.end(source);
+}
+
+async function fetchReporting(relativePath) {
+  const response = await fetch(`${REPORTING_ORIGIN}${relativePath}`, {
+    headers: REPORTING_API_TOKEN ? { "X-Reporting-Token": REPORTING_API_TOKEN } : {},
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, payload };
+}
+
+async function handleOverviewApi(req, res) {
+  const auth = await requireAuth(req, res);
+  if (!auth) return;
+
+  const [eventsResult, sessionsResult, dauResult, funnelResult] = await Promise.all([
+    fetchReporting("/api/events?limit=12&app_surface=novalo"),
+    fetchReporting("/api/sessions?limit=8"),
+    fetchReporting("/api/dau"),
+    fetchReporting("/api/funnel?surface=novalo"),
+  ]);
+
+  if (!eventsResult.ok || !sessionsResult.ok || !dauResult.ok || !funnelResult.ok) {
+    return sendJson(res, 502, { ok: false, error: "reporting_upstream_failed" });
+  }
+
+  const events = eventsResult.payload.events || [];
+  const sessions = sessionsResult.payload.sessions || [];
+  const dauRows = dauResult.payload.rows || [];
+  const funnelRows = funnelResult.payload.rows || [];
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const dauToday = dauRows.find((row) => String(row.day || "").slice(0, 10) === todayKey);
+  const funnelToday = funnelRows.find((row) => String(row.day || "").slice(0, 10) === todayKey);
+
+  return sendJson(res, 200, {
+    ok: true,
+    viewer: {
+      id: auth.user.id,
+      email: auth.user.email || null,
+    },
+    summary: {
+      totalEvents: Number(eventsResult.payload.total_count || events.length || 0),
+      totalSessions: Number(sessionsResult.payload.total_count || sessions.length || 0),
+      activeSessionsToday: Number(dauToday?.active_sessions || 0),
+      pageViewsToday: Number(funnelToday?.page_view || 0),
+      featureUsesToday: Number(funnelToday?.feature_used || 0),
+      actionsCompletedToday: Number(funnelToday?.action_completed || 0),
+    },
+    events,
+    sessions,
+    dau: dauRows.slice().reverse(),
+    funnel: funnelRows.slice().reverse(),
+  });
+}
+
+async function handleReportingProxy(req, res, url) {
+  const auth = await requireAuth(req, res);
+  if (!auth) return;
+
+  const route = url.pathname.replace("/api/analytics", "");
+  const target = `/api${route}${url.search || ""}`;
+  const result = await fetchReporting(target);
+  return sendJson(res, result.status, result.payload);
+}
+
+async function handleLogin(req, res) {
+  let parsed;
+  try {
+    parsed = await readJsonBody(req);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "invalid_payload";
+    const status = message === "payload_too_large" ? 413 : 400;
+    return sendJson(res, status, { ok: false, error: message });
+  }
+
+  const email = typeof parsed.email === "string" ? parsed.email.trim() : "";
+  const password = typeof parsed.password === "string" ? parsed.password : "";
+  if (!email || !password) {
+    return sendJson(res, 400, { ok: false, error: "email_and_password_required" });
+  }
+
+  const result = await signInWithPassword(email, password);
+  if (!result.ok || !result.payload?.access_token) {
+    return sendJson(res, 401, { ok: false, error: result.payload?.msg || "invalid_login" });
+  }
+
+  setSessionCookies(res, result.payload);
+  return sendJson(res, 200, {
+    ok: true,
+    user: {
+      id: result.payload.user?.id || null,
+      email: result.payload.user?.email || email,
+    },
+  });
+}
+
+async function handleSignup(req, res) {
+  let parsed;
+  try {
+    parsed = await readJsonBody(req);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "invalid_payload";
+    const status = message === "payload_too_large" ? 413 : 400;
+    return sendJson(res, status, { ok: false, error: message });
+  }
+
+  const email = typeof parsed.email === "string" ? parsed.email.trim() : "";
+  const password = typeof parsed.password === "string" ? parsed.password : "";
+  const confirmPassword = typeof parsed.confirmPassword === "string" ? parsed.confirmPassword : "";
+
+  if (!email || !password || !confirmPassword) {
+    return sendJson(res, 400, { ok: false, error: "email_password_and_confirmation_required" });
+  }
+  if (password !== confirmPassword) {
+    return sendJson(res, 400, { ok: false, error: "passwords_do_not_match" });
+  }
+  if (password.length < 8) {
+    return sendJson(res, 400, { ok: false, error: "password_must_be_at_least_8_characters" });
+  }
+
+  const result = await signUpWithPassword(email, password);
+  if (!result.ok) {
+    return sendJson(res, 400, {
+      ok: false,
+      error:
+        result.payload?.msg ||
+        result.payload?.error_description ||
+        result.payload?.error ||
+        "signup_failed",
+    });
+  }
+
+  if (result.payload?.access_token) {
+    setSessionCookies(res, result.payload);
+    return sendJson(res, 200, {
+      ok: true,
+      user: {
+        id: result.payload.user?.id || null,
+        email: result.payload.user?.email || email,
+      },
+      requiresEmailConfirmation: false,
+    });
+  }
+
+  return sendJson(res, 200, {
+    ok: true,
+    requiresEmailConfirmation: true,
+    message: "Account created. Confirm your email before signing in if confirmation is enabled.",
+  });
+}
+
+async function handleLogout(req, res) {
+  const cookies = parseCookies(req);
+  const accessToken = cookies[COOKIE_ACCESS];
+
+  clearSessionCookies(res);
+
+  if (accessToken) {
+    try {
+      await supabaseRequest("/auth/v1/logout", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+    } catch (_) {}
+  }
+
+  return sendJson(res, 200, { ok: true });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!req.url || !req.method) {
+      return sendJson(res, 400, { ok: false, error: "bad_request" });
+    }
+
+    const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+
+    if (req.method === "OPTIONS") {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      return sendJson(res, 200, { ok: true, service: "dashboard" });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/login") {
+      return handleLogin(req, res);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/signup") {
+      return handleSignup(req, res);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+      return handleLogout(req, res);
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/auth/session") {
+      const auth = await getAuth(req, res);
+      if (!auth) {
+        return sendJson(res, 401, { ok: false, error: "unauthorized" });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        user: {
+          id: auth.user.id,
+          email: auth.user.email || null,
+          created_at: auth.user.created_at || null,
+        },
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/analytics/overview") {
+      return handleOverviewApi(req, res);
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/api/analytics/")) {
+      return handleReportingProxy(req, res, url);
+    }
+
+    if (
+      req.method === "GET" &&
+      (url.pathname === "/dashboard.css" ||
+        url.pathname === "/login.js" ||
+        url.pathname === "/signup.js" ||
+        url.pathname === "/overview.js")
+    ) {
+      return sendFile(res, url.pathname.slice(1));
+    }
+
+    if (req.method === "GET" && url.pathname === "/") {
+      const auth = await getAuth(req, res);
+      return redirect(res, auth ? "/overview" : "/login");
+    }
+
+    if (req.method === "GET" && url.pathname === "/login") {
+      const auth = await getAuth(req, res);
+      if (auth) {
+        return redirect(res, "/overview");
+      }
+      return sendFile(res, "login.html");
+    }
+
+    if (req.method === "GET" && url.pathname === "/signup") {
+      const auth = await getAuth(req, res);
+      if (auth) {
+        return redirect(res, "/overview");
+      }
+      return sendFile(res, "signup.html");
+    }
+
+    if (req.method === "GET" && url.pathname === "/overview") {
+      const auth = await getAuth(req, res);
+      if (!auth) {
+        return redirect(res, "/login");
+      }
+      return sendFile(res, "overview.html");
+    }
+
+    return sendJson(res, 404, { ok: false, error: "not_found" });
+  } catch (error) {
+    console.error("[dashboard] request failed", error);
+    return sendJson(res, 500, { ok: false, error: "internal_error" });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`[dashboard] listening on :${PORT}`);
+});

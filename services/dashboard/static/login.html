@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Novalo Analytics Dashboard</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+  </head>
+  <body class="auth-shell">
+    <div class="auth-bg-grid" aria-hidden="true"></div>
+    <noscript>
+      <section class="panel noscript-warning" role="alert" aria-live="assertive">
+        <p>JavaScript is required for secure sign-in. Enable JavaScript and reload this page to continue.</p>
+      </section>
+    </noscript>
+    <main class="auth-card auth-card-upgraded">
+      <div class="auth-top-glow" aria-hidden="true"></div>
+      <div class="auth-copy auth-center-copy">
+        <div class="auth-icon">N</div>
+        <p class="eyebrow">CSE 135 · Novalo Analytics</p>
+        <h1>Sign in</h1>
+        <p>Access your analytics dashboard through your secured account.</p>
+      </div>
+
+      <form id="login-form" class="auth-form" novalidate>
+        <label>
+          <span>Email</span>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
+        </label>
+
+        <label>
+          <span>Password</span>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Enter your password"
+            required
+          />
+        </label>
+
+        <p id="error-message" class="form-error" aria-live="polite"></p>
+        <button id="submit-button" type="submit">Sign in</button>
+      </form>
+
+      <p class="auth-link-row">
+        Need an account?
+        <a href="/signup">Create one</a>
+      </p>
+    </main>
+
+    <script src="/login.js"></script>
+  </body>
+</html>
